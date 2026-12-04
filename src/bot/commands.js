@@ -122,10 +122,10 @@ const valounlinkCommand = new SlashCommandBuilder()
   .setDescription('Unlink your Riot ID and delete your stored data')
   .setDMPermission(false);
 
-// 6. /valoresult : post the stats recap of the latest finished party of this channel
+// 6. /valoresult : recap of the latest party of this channel, or of the caller's latest games without one
 const valoresultCommand = new SlashCommandBuilder()
   .setName('valoresult')
-  .setDescription('Games are over? Post the rank & stats recap of the latest party (competitive only by default)')
+  .setDescription('Games are over? Rank & stats recap of the latest party or play session (competitive by default)')
   .addBooleanOption(option => option
     .setName('all')
     .setDescription('Include all game modes (unrated, spike rush, etc.) instead of competitive only')

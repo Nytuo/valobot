@@ -91,7 +91,7 @@ const discordPayload = buildSessionMessagePayload(session, roster, 'https://valo
 assert.ok(discordPayload.embeds.length === 1, 'Has embed');
 assert.ok(discordPayload.components.length === 2, 'Has 2 action rows');
 assert.ok(discordPayload.files.length === 1, 'Has banner attachment');
-assert.ok(discordPayload.embeds[0].data.title.includes('CANCELLED'), 'Title indicates cancelled');
+assert.ok(discordPayload.embeds[0].data.title.includes('ANNULÉ'), 'Title indicates cancelled');
 console.log('✅ Test 7 passed: Discord payload generated with buttons and attachments');
 
 // Test 8: Timezone parsing & formatting
@@ -304,6 +304,53 @@ console.log('✅ Test 9 passed: Unlogged web votes rejected and purged');
   }
   console.log('✅ Test 13 passed: Invalid time inputs properly rejected');
 
-  console.log('\n🎉 ALL 13 UNIT TESTS PASSED SUCCESSFULLY!\n');
+  // Test 14: latest play session without a party
+  console.log('\nTest 14: Testing latest play session selection (5h break)...');
+  const { latestPlaySession } = require('./src/bot/statsReport');
+  const hour = 60 * 60 * 1000;
+  const at = (h) => ({ matchId: `m${h}`, startedAt: h * hour });
+  assert.deepStrictEqual(latestPlaySession([at(1), at(30), at(34), at(35), at(10)]).map(m => m.matchId), ['m35', 'm34', 'm30']);
+  assert.deepStrictEqual(latestPlaySession([at(10), at(15)]).map(m => m.matchId), ['m15'], 'a 5h pause is a new session');
+  assert.deepStrictEqual(latestPlaySession([]), []);
+  console.log('✅ Test 14 passed');
+
+  // Test 15: gamble mode parsing, scoring and secrecy
+  console.log('\nTest 15: Testing gamble mode...');
+  const gamble = require('./src/bot/gamble');
+  const raw = { rr: '+25', wins: '2', losses: '1', kills: '45', deaths: '38' };
+  const { prediction } = gamble.parsePrediction(raw);
+  assert.strictEqual(prediction.rr, 25);
+  assert.strictEqual(gamble.parsePrediction({ ...raw, wins: '-1' }).invalid, 'wins');
+  assert.strictEqual(gamble.parsePrediction({ ...raw, kills: 'beaucoup' }).invalid, 'kills');
+  assert.strictEqual(gamble.scorePrediction(prediction, { ...prediction }), 100);
+  assert.strictEqual(gamble.scorePrediction(prediction, { ...prediction, rr: null }), 100, 'unknown RR is ignored');
+  assert.strictEqual(gamble.scorePrediction(prediction, { ...prediction, wins: 3 }), 90);
+  const betSession = sessionManager.createSession({ creator: { id: 'bet_host' }, partySize: 2, partyTime: 'in 2h' });
+  betSession.bets = { bet_host: prediction };
+  assert.ok(gamble.isBettingOpen(betSession));
+  assert.strictEqual(sessionManager.toPublic(betSession).bets, undefined, 'bets stay secret');
+  const revealed = gamble.buildGambleEmbed(betSession, new Map([['bet_host', { ...prediction, games: 3 }]]));
+  assert.ok(revealed.data.description.includes('100/100'));
+  console.log('✅ Test 15 passed');
+
+  // Test 16: reinforcements
+  console.log('\nTest 16: Testing reinforcement targets and button...');
+  const reinforcements = require('./src/bot/reinforcements');
+  const full = sessionManager.createSession({ creator: { id: 'r_host' }, partySize: 2, partyTime: 'in 2h' });
+  sessionManager.castVote(full.id, { id: 'r_p2' }, 'sure');
+  assert.ok(!reinforcements.canCallReinforcements(full), 'not before the match');
+  full.partyStartSent = true;
+  full.partyTimestamp = Date.now();
+  assert.ok(reinforcements.canCallReinforcements(full));
+  const buttons = buildSessionMessagePayload(full, sessionManager.calculateRosters(full)).components[1].components;
+  assert.ok(buttons.some(b => b.data.custom_id === `reinforce_${full.id}`));
+  const silent = async () => ['silent_1', 'silent_2'];
+  assert.deepStrictEqual(await reinforcements.pickTargets(full, 1, 'r_host', silent), ['silent_1', 'silent_2'], 'no reserve: ping non-voters');
+  full.votes.r_bench = { userId: 'r_bench', status: 'backup', timestamp: Date.now() };
+  assert.deepStrictEqual(await reinforcements.pickTargets(full, 1, 'r_host', silent), ['r_bench'], 'enough reserves');
+  assert.deepStrictEqual(await reinforcements.pickTargets(full, 3, 'r_host', silent), ['r_bench', 'silent_1', 'silent_2'], 'reserves short');
+  console.log('✅ Test 16 passed');
+
+  console.log('\n🎉 ALL 16 UNIT TESTS PASSED SUCCESSFULLY!\n');
   process.exit(0);
 })();

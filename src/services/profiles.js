@@ -30,6 +30,8 @@ function getProfile(userId) {
   return isUserId(userId) && Object.prototype.hasOwnProperty.call(profiles, userId) ? profiles[userId] : null;
 }
 
+const listProfileIds = () => Object.keys(profiles).filter(isUserId);
+
 function setProfile(userId, { name, tag, region, puuid = null, source = 'manual' }) {
   if (!isUserId(userId)) throw new Error('Invalid user id');
   profiles[userId] = {
@@ -57,4 +59,4 @@ const riotLabel = (profile) => `${profile.name}#${profile.tag}`;
 const trackerUrl = (profile) =>
   `https://tracker.gg/valorant/profile/riot/${encodeURIComponent(riotLabel(profile))}/overview`;
 
-module.exports = { REGIONS, DEFAULT_REGION, parseRiotId, getProfile, setProfile, removeProfile, riotLabel, trackerUrl };
+module.exports = { REGIONS, DEFAULT_REGION, parseRiotId, getProfile, listProfileIds, setProfile, removeProfile, riotLabel, trackerUrl };

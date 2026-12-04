@@ -7,6 +7,7 @@ const {
 } = require('discord.js');
 const { renderSessionBanner } = require('./stampRenderer');
 const { embed: T, channel: C } = require('./phrases');
+const { canCallReinforcements } = require('./reinforcements');
 
 // Embed field values are capped at 1024 chars: show as many mentions as fit, then "+N"
 function joinMentions(ids, prefix = '') {
@@ -237,6 +238,7 @@ function buildSessionMessagePayload(session, roster, webBaseUrl = 'https://valob
 
   // Management & Dashboard Row
   const statsEnabled = Boolean(process.env.HENRIK_API_KEY) && votingClosed && !isCancelled;
+  const betEnabled = Boolean(process.env.HENRIK_API_KEY) && !votingClosed;
   const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`vote_remove_${session.id}`)
@@ -250,6 +252,20 @@ function buildSessionMessagePayload(session, roster, webBaseUrl = 'https://valob
       .setStyle(ButtonStyle.Danger)
       .setEmoji('🙅')
       .setDisabled(isCancelled),
+    ...(betEnabled ? [
+      new ButtonBuilder()
+        .setCustomId(`bet_${session.id}`)
+        .setLabel(T.btnBet)
+        .setStyle(ButtonStyle.Primary)
+        .setEmoji('🎰')
+    ] : []),
+    ...(canCallReinforcements(session) ? [
+      new ButtonBuilder()
+        .setCustomId(`reinforce_${session.id}`)
+        .setLabel(T.btnReinforce)
+        .setStyle(ButtonStyle.Success)
+        .setEmoji('🚨')
+    ] : []),
     ...(statsEnabled ? [
       new ButtonBuilder()
         .setCustomId(`result_${session.id}`)

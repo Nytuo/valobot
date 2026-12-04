@@ -307,9 +307,10 @@ class SessionManager extends EventEmitter {
     return typeof id === 'string' && Object.prototype.hasOwnProperty.call(this.sessions, id) ? this.sessions[id] : null;
   }
 
-  // Shape sent to web clients: roster included, internal candidate list (all channel member ids) left out
+  // Shape sent to web clients: roster included. Left out: internal candidate list (all channel member ids),
+  // secret gamble predictions and reinforcement bookkeeping
   toPublic(session) {
-    const { targetMemberIds, ...rest } = session;
+    const { targetMemberIds, bets, reinforcement, ...rest } = session;
     return { ...rest, roster: this.calculateRosters(session) };
   }
 

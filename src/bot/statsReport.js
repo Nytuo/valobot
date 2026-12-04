@@ -4,6 +4,7 @@ const sessionManager = require('../services/sessionManager');
 const profiles = require('../services/profiles');
 const valorantStats = require('../services/valorantStats');
 const phrases = require('./phrases');
+const { buildGambleEmbed } = require('./gamble');
 const S = phrases.stats;
 const { safeName } = require('../server/auth');
 
@@ -11,6 +12,8 @@ const EARLY_START_MS = 5 * 60 * 1000; // games launched a bit before the planned
 const RESULT_COOLDOWN_MS = 45 * 1000;
 const MATCH_HISTORY_GAP_MS = 50 * 60 * 1000;
 const MAX_FALLBACK_MATCH_HISTORIES = 2;
+const SESSION_BREAK_MS = 5 * 60 * 60 * 1000; // without a party: a longer pause between two games starts a new play session
+const SESSION_RECAP_MS = 12 * 60 * 60 * 1000; // /valoresult uses a party of the channel only if it is this recent
 const NO_MENTIONS = { parse: [] };
 const FOOTER = S.footer;
 
@@ -18,7 +21,7 @@ const inFlight = new Set();
 
 function sessionPlayerIds(session) {
   const roster = sessionManager.calculateRosters(session);
-  return [...new Set(roster.teams.flat().map(p => p.userId))];
+  return [...new Set([...roster.teams.flat().map(p => p.userId), ...(session.reinforcementPlayers || [])])];
 }
 
 const rankLine = (rank) => rank
@@ -172,15 +175,76 @@ async function buildResultEmbed(session, { allModes = false } = {}) {
     return [id, allModes ? playerMatches : playerMatches.filter(isCompetitive)];
   }));
   const games = selectSquadGames(perPlayer);
+  const recap = await renderRecap({
+    title: S.resultTitle,
+    emptyText: linked.length === 0 ? S.nobodyLinked : S.noGames(allModes),
+    games, perPlayer, linked, after,
+    before: stats.before,
+    playerIds
+  });
+
+  // Gamble mode: compare each prediction with what really happened
   const gameIds = new Set(games.map(([matchId]) => matchId));
+  const actuals = new Map(linked.map(({ id }) => {
+    const mine = (perPlayer.get(id) || []).filter(m => gameIds.has(m.matchId));
+    return [id, { ...aggregate(mine), rr: rrDelta(stats.before?.[id], after.get(id)) }];
+  }));
+  const gambleEmbed = games.length ? buildGambleEmbed(session, actuals) : null;
+  return { ...recap, gambleEmbed };
+}
 
-  const embed = new EmbedBuilder().setColor(0xff4655).setTitle(S.resultTitle).setFooter({ text: FOOTER });
+const rrDelta = (before, after) => (Number.isFinite(before?.elo) && Number.isFinite(after?.elo) ? after.elo - before.elo : null);
 
-  if (linked.length === 0) {
-    return { embed: embed.setDescription(S.nobodyLinked), files: [] };
+// ---------- Without a party: latest play session of the caller ----------
+// Walk back from the newest game until the pause between two games reaches SESSION_BREAK_MS
+function latestPlaySession(matches) {
+  const sorted = [...matches].sort((a, b) => b.startedAt - a.startedAt);
+  const session = sorted.slice(0, 1);
+  for (const match of sorted.slice(1)) {
+    if (session[session.length - 1].startedAt - match.startedAt >= SESSION_BREAK_MS) break;
+    session.push(match);
   }
-  if (games.length === 0) {
-    return { embed: embed.setDescription(S.noGames(allModes)), files: [] };
+  return session;
+}
+
+// candidates: linked players [{ id, profile }] who may have played with the caller (caller included).
+// One history request (the caller's) covers everybody present in those games.
+async function buildLastSessionEmbed(callerId, candidates, { allModes = false } = {}) {
+  const caller = candidates.find(p => p.id === callerId);
+  const history = await valorantStats.getSquadMatchesSince(caller.profile, candidates.map(p => p.profile), 0);
+  const recent = latestPlaySession(history.get(caller.profile) || []).filter(m => allModes || isCompetitive(m));
+  const gameIds = new Set(recent.map(m => m.matchId));
+
+  const perPlayer = new Map();
+  for (const { id, profile } of candidates) {
+    const mine = (history.get(profile) || []).filter(m => gameIds.has(m.matchId));
+    if (mine.length) perPlayer.set(id, mine);
+  }
+  const linked = candidates.filter(p => perPlayer.has(p.id));
+  const games = [...recent]
+    .sort((a, b) => a.startedAt - b.startedAt)
+    .map(m => [m.matchId, { sample: perPlayer.get(callerId).find(x => x.matchId === m.matchId) }]);
+
+  const after = new Map();
+  for (const { id, profile } of linked) {
+    after.set(id, await valorantStats.getRank(profile, { fresh: true }).catch(err => { if (err.code === 'rate_limited') throw err; return null; }));
+  }
+
+  return renderRecap({
+    title: S.lastSessionTitle,
+    emptyText: S.noRecentGames(allModes),
+    games, perPlayer, linked, after,
+    before: {},
+    playerIds: linked.map(p => p.id)
+  });
+}
+
+async function renderRecap({ title, emptyText, games, perPlayer, linked, before, after, playerIds }) {
+  const gameIds = new Set(games.map(([matchId]) => matchId));
+  const embed = new EmbedBuilder().setColor(0xff4655).setTitle(title).setFooter({ text: FOOTER });
+
+  if (linked.length === 0 || games.length === 0) {
+    return { embed: embed.setDescription(emptyText), files: [] };
   }
 
   const gameLines = games.slice(-10).map(([, g], i) => {
@@ -195,7 +259,7 @@ async function buildResultEmbed(session, { allModes = false } = {}) {
   for (const { id, profile } of linked) {
     const mine = (perPlayer.get(id) || []).filter(m => gameIds.has(m.matchId));
     const agg = aggregate(mine);
-    const rankBefore = stats.before?.[id] || null;
+    const rankBefore = before?.[id] || null;
     const rankAfter = after.get(id) || null;
 
     let rankText = rankAfter ? rankLine(rankAfter) : S.unknownRank;
@@ -271,11 +335,16 @@ async function handleResultRequest(interaction, sessionIdFromButton = null) {
 
   let session = sessionIdFromButton ? sessionManager.getSession(sessionIdFromButton) : null;
   if (!sessionIdFromButton) {
-    // /valoresult: most recent started, non-cancelled session of this channel the user took part in
-    session = sessionManager.getAllSessions()
-      .filter(s => s.channelId === interaction.channelId && s.status !== 'cancelled' && s.partyStartSent)
+    // /valoresult: most recent started, non-cancelled party of this channel the user took part in.
+    // Without a recent one, fall back to the user's latest play session (older party only if not linked).
+    const party = sessionManager.getAllSessions()
+      .filter(s => s.guildId === interaction.guildId && s.channelId === interaction.channelId && s.status !== 'cancelled' && s.partyStartSent)
       .filter(s => canRequestResults(interaction, s))
       .sort((a, b) => b.partyTimestamp - a.partyTimestamp)[0] || null;
+    const isRecent = party && Date.now() - party.partyTimestamp < SESSION_RECAP_MS;
+    if (!isRecent && profiles.getProfile(interaction.user.id)) return handleLastSessionRequest(interaction);
+    if (!party) return interaction.reply({ content: S.lastSessionNeedsLink, ephemeral: true });
+    session = party;
   }
 
   if (!session || session.guildId !== interaction.guildId) {
@@ -301,16 +370,55 @@ async function handleResultRequest(interaction, sessionIdFromButton = null) {
   session.stats.lastResultAt = Date.now();
   try {
     await interaction.deferReply();
-    const allModes = interaction.isChatInputCommand?.() ? Boolean(interaction.options.getBoolean('all')) : false;
-    const { embed, files } = await buildResultEmbed(session, { allModes });
+    const { embed, files, gambleEmbed } = await buildResultEmbed(session, { allModes: wantsAllModes(interaction) });
     sessionManager.persist();
-    await interaction.editReply({ embeds: [embed], files, allowedMentions: NO_MENTIONS });
+    await interaction.editReply({ embeds: gambleEmbed ? [embed, gambleEmbed] : [embed], files, allowedMentions: NO_MENTIONS });
   } catch (err) {
     console.error(`❌ [Stats] Result report failed for ${session.id}:`, err.code || err.message);
     session.stats.lastResultAt = 0; // let them retry right away
     await interaction.editReply({ content: S.failed(statsErrorText(err)), embeds: [] }).catch(() => {});
   } finally {
     inFlight.delete(session.id);
+  }
+}
+
+const wantsAllModes = (interaction) =>
+  Boolean(interaction.isChatInputCommand?.() && interaction.options.getBoolean('all'));
+
+// Linked players who are members of this server: stats of other servers' members are never shown
+async function linkedGuildPlayers(guild) {
+  const players = [];
+  for (const id of profiles.listProfileIds()) {
+    const member = guild?.members.cache.get(id) || await guild?.members.fetch(id).catch(() => null);
+    if (member) players.push({ id, profile: profiles.getProfile(id) });
+  }
+  return players;
+}
+
+const lastSessionAt = new Map();
+
+async function handleLastSessionRequest(interaction) {
+  const key = `last:${interaction.channelId}`;
+  const wait = (lastSessionAt.get(key) || 0) + RESULT_COOLDOWN_MS - Date.now();
+  if (inFlight.has(key) || wait > 0) {
+    return interaction.reply({ content: S.cooldown(Math.max(5, Math.ceil(wait / 1000))), ephemeral: true });
+  }
+
+  inFlight.add(key);
+  lastSessionAt.set(key, Date.now());
+  try {
+    await interaction.deferReply();
+    const callerId = interaction.user.id;
+    const others = (await linkedGuildPlayers(interaction.guild)).filter(p => p.id !== callerId);
+    const candidates = [{ id: callerId, profile: profiles.getProfile(callerId) }, ...others];
+    const { embed, files } = await buildLastSessionEmbed(callerId, candidates, { allModes: wantsAllModes(interaction) });
+    await interaction.editReply({ embeds: [embed], files, allowedMentions: NO_MENTIONS });
+  } catch (err) {
+    console.error('❌ [Stats] Last play session report failed:', err.code || err.message);
+    lastSessionAt.delete(key);
+    await interaction.editReply({ content: S.failed(statsErrorText(err)), embeds: [] }).catch(() => {});
+  } finally {
+    inFlight.delete(key);
   }
 }
 
@@ -357,5 +465,7 @@ module.exports = {
   handleUnlinkCommand,
   aggregate,
   selectSquadGames,
-  buildResultEmbed
+  buildResultEmbed,
+  buildLastSessionEmbed,
+  latestPlaySession
 };

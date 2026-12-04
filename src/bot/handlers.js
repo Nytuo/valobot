@@ -11,6 +11,8 @@ const { sanitizeNote, safeName } = require('../server/auth');
 const phrases = require('./phrases');
 const { handleResultRequest } = require('./statsReport');
 const { pickMeme } = require('./memes');
+const { handleBetButton, handleBetSubmit } = require('./gamble');
+const { handleReinforceButton, handleReinforceSubmit, handleJoinButton } = require('./reinforcements');
 
 const reminderMemeUrls = [
   'https://klipy.com/gifs/psyhodelik-psyhodelik-vous-etes-ou-1',
@@ -195,6 +197,12 @@ async function handleCommand(interaction, config = {}) {
 }
 
 async function handleModalSubmit(interaction, config = {}) {
+  if (interaction.customId.startsWith('modal_bet_')) {
+    return handleBetSubmit(interaction, interaction.customId.replace('modal_bet_', ''));
+  }
+  if (interaction.customId.startsWith('modal_reinforce_')) {
+    return handleReinforceSubmit(interaction, interaction.customId.replace('modal_reinforce_', ''), getUnresponsiveChannelMembers);
+  }
   if (interaction.customId !== 'modal_create_session') return;
   if (!interaction.inGuild()) {
     return interaction.reply({ content: phrases.msg.guildOnlyShort, ephemeral: true });
@@ -276,6 +284,19 @@ async function handleButton(interaction, config = {}) {
   // 0. Results button: result_<sessionId>
   if (customId.startsWith('result_')) {
     return handleResultRequest(interaction, customId.replace('result_', ''));
+  }
+
+  // Gamble mode: bet_<sessionId>
+  if (customId.startsWith('bet_')) {
+    return handleBetButton(interaction, customId.replace('bet_', ''));
+  }
+
+  // Reinforcements: reinforce_<sessionId> and rjoin_<callId>_<sessionId>
+  if (customId.startsWith('reinforce_')) {
+    return handleReinforceButton(interaction, customId.replace('reinforce_', ''));
+  }
+  if (customId.startsWith('rjoin_')) {
+    return handleJoinButton(interaction);
   }
 
   // 1. Voting buttons: vote_<type>_<sessionId>

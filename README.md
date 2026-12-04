@@ -129,6 +129,16 @@ Button emojis are chosen to stay readable on their button colour (Discord only o
 
 ---
 
+## Reinforcements
+
+Full stack started and somebody left? Press **🚨 Renforts** under the session message (host, players or server managers, for 12 h after match time) and say how many players are needed. The bot pings the reserves (extra *sure*, *backup*, *if a last*, *maybe*). If there are fewer reserves than needed, or none, it also pings the members who never voted. Newcomers press **🙋 J'arrive** and are included in the recap.
+
+## Gamble Mode
+
+With stats enabled, squad players with a linked account can press **🎰 Parier** before match time and secretly predict their RR change, wins, losses, kills and deaths (editable until the match starts). The **📊 Résultats** recap reveals the bets and scores them out of 100 per category (-2 per RR of error, -50 per win/loss, -5 per kill/death), averaged. RR is skipped when no rank snapshot is available.
+
+---
+
 ## Diagonal CANCELLED Rubber Stamp
 
 If the host or a server administrator clicks **"🛑 Cancel Vote"**:
@@ -163,7 +173,10 @@ Valobot can show each player's **rank, RR, K/D/A, ACS, ADR and HS%** before and 
 
 **Flow:**
 1. At match time the bot posts a **before** snapshot (ranks).
-2. When you're done, press **📊 Résultats** under the session message (or `/valoresult`). Host and players only, 45 s cooldown. Only **competitive** games are counted by default; use `/valoresult all:True` to include every mode.3. The bot lists the games you played together (solo games are ignored), per-player stats, rank change in RR, MVP and "boulet" of the night. Press it again after more games.
+2. When you're done, press **📊 Résultats** under the session message (or `/valoresult`). Host and players only, 45 s cooldown. Only **competitive** games are counted by default; use `/valoresult all:True` to include every mode.
+3. The bot lists the games you played together (solo games are ignored), per-player stats, rank change in RR, MVP and "boulet" of the night. Press it again after more games.
+
+**Without a party:** if the channel has no party from the last 12 h, `/valoresult` reports your latest play session instead (you must be linked): your newest games, going back until a pause of 5 h or more between two games, with the other linked server members who were in them. There is no *before* snapshot, so no RR change is shown, and the history is capped at your five most recent matches.
 
 Enable with `HENRIK_API_KEY` (see [Environment Variables](#environment-variables)). Without it, the feature is simply off.
 
